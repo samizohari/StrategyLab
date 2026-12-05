@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T05:54:23.036Z",
+  "generatedAt": "2026-12-05T14:17:08.931Z",
   "range": "10y",
   "symbols": [
     {
@@ -20,8 +20,8 @@
       "symbol": "GLD",
       "file": "GLD.json",
       "count": 3650,
-      "first": "2012-05-30",
-      "last": "2026-12-03"
+      "first": "2012-05-31",
+      "last": "2026-12-04"
     },
     {
       "symbol": "SI=F",
@@ -47,9 +47,9 @@
     {
       "symbol": "BTC-USD",
       "file": "BTC-USD.json",
-      "count": 3649,
-      "first": "2016-12-07",
-      "last": "2026-12-04"
+      "count": 3650,
+      "first": "2016-12-08",
+      "last": "2026-12-05"
     },
     {
       "symbol": "EURUSD=X",
