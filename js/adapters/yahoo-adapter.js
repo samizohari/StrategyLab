@@ -206,6 +206,27 @@ export function parseSnapshot(data) {
   };
 }
 
+/** Trim snapshot bars to the requested window so "1 day" means 1 day, not the
+ *  whole snapshot. Unknown / max ranges keep everything. Exported for tests. */
+export function sliceRange(bars, range) {
+  if (!Array.isArray(bars) || !bars.length) return bars || [];
+  const want = normRange(range);
+  if (want === "max") return bars;
+  const last = bars[bars.length - 1];
+  const d = String(last.d || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return bars;
+  let cutoff;
+  if (want === "ytd") cutoff = d.slice(0, 4) + "-01-01";
+  else {
+    const days = (RANGE_MAP[want] || {}).days || 0;
+    if (!days) return bars;
+    cutoff = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - (days - 1) * 864e5)
+      .toISOString().slice(0, 10);
+  }
+  const out = bars.filter(b => String(b.d).slice(0, 10) >= cutoff);
+  return out.length ? out : bars.slice(-1);
+}
+
 /** Curated Yahoo symbols used when the search API is unreachable (dropdown stays filled). */
 export const FALLBACK_SYMBOLS = [
   { symbol: "GC=F", name: "Gold", exchange: "CMX" },
@@ -259,14 +280,21 @@ export class YahooFinanceAdapter {
   }
 
   /** Turn the raw route failures into one actionable sentence. */
-  _advice(detail) {
+  _advice(detail, ctx) {
+    const where = ctx && ctx.symbol ? ctx.symbol + (ctx.interval && ctx.interval !== "1d" ? " · " + ctx.interval : " · Daily") + ": " : "";
     if (/HTTP 401/.test(detail)) {
-      return "Yahoo refused the request (HTTP 401) — the free proxy now requires an API key. Add your own relay URL, or switch the provider to Twelve Data, in Settings → Market data source.";
+      return where + "Yahoo refused the request (HTTP 401) — the free proxy now requires an API key. Add your own relay URL, or switch the provider to Twelve Data, in Settings → Market data source.";
     }
     if (/HTTP 429/.test(detail)) {
-      return "Yahoo rate-limited this network (HTTP 429). Wait a few minutes, or switch the provider to Twelve Data in Settings → Market data source.";
+      return where + "Yahoo rate-limited this network (HTTP 429). Wait a few minutes, or switch the provider to Twelve Data in Settings → Market data source.";
     }
-    return "Could not reach Yahoo Finance from this browser: its API sends no CORS header, so direct calls are always blocked, and the public proxies failed. Add your own relay URL, switch the provider to Twelve Data in Settings → Market data source, or run the \"Yahoo data snapshot\" workflow to publish the bundled daily snapshot.";
+    if (ctx && ctx.intraday && !ctx.hasSnapshot) {
+      return where + "intraday bars have no bundled snapshot, and Yahoo blocks browser calls (no CORS header). Add your own relay URL or a Twelve Data key in Settings → Market data source to load intraday data.";
+    }
+    if (ctx && ctx.checkedSnapshot === false) {
+      return where + "this symbol has no bundled snapshot, and every live route failed (Yahoo sends no CORS header; the free proxies are down). Options: pick a symbol that has a snapshot, add a relay URL or Twelve Data key in Settings → Market data source, or import a CSV.";
+    }
+    return where + "the bundled snapshot did not load and every live route failed (Yahoo sends no CORS header; the free proxies are down). Reload the page, add a relay URL or Twelve Data key in Settings → Market data source, or import a CSV.";
   }
   async _fetchJSON(entry) {
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -284,16 +312,26 @@ export class YahooFinanceAdapter {
         if (data && typeof data.contents === "string") data = JSON.parse(data.contents);
       }
       return { data };
+    } catch (e) {
+      /* Our own abort is the only signal we pass in; make it readable instead of
+         surfacing "signal is aborted without reason" to the user. */
+      if (e && (e.name === "AbortError" || /aborted/i.test(e.message || ""))) {
+        throw new Error("timed out after " + Math.round(budget / 1000) + "s");
+      }
+      throw e;
     } finally {
       if (timer) clearTimeout(timer);
     }
   }
-  async _request(url, parser) {
+  async _request(url, parser, opts) {
+    const o = opts || {};
     const attempts = this._attemptUrls(url);
     const tried = [];
     let lastErr = null;
     const started = Date.now();
-    const left = () => this.totalBudgetMs - (Date.now() - started);
+    const budget = o.budgetMs || this.totalBudgetMs;
+    const perRoute = o.perRouteMs || this.timeoutMs;
+    const left = () => budget - (Date.now() - started);
     /* Free proxies fail transiently (5xx, cold start, rate limit). One pass that
        gives up on the first blip is why downloads looked permanently broken, so
        retry the proxy routes once after a short pause. */
@@ -302,7 +340,7 @@ export class YahooFinanceAdapter {
         const rem = left();
         if (rem < 1500) { tried.push((entry.note || "proxy") + ":skipped (time budget)"); break; }
         try {
-          const { data } = await this._fetchJSON({ url: entry.url, wrap: entry.wrap, timeout: Math.min(entry.timeout || this.timeoutMs, rem) });
+          const { data } = await this._fetchJSON({ url: entry.url, wrap: entry.wrap, timeout: Math.min(entry.timeout || perRoute, rem) });
           const parsed = parser(data);
           if (parsed.ok) return parsed;
           lastErr = new Error(parsed.msg || "parse error");
@@ -316,36 +354,60 @@ export class YahooFinanceAdapter {
     };
     const first = await pass(attempts);
     if (first) return first;
-    if (left() < 6000) return this._fail(tried, lastErr);
+    if (left() < 6000) return this._fail(tried, lastErr, o);
     await new Promise(r => setTimeout(r, 600));
     const retry = attempts.filter(a => a.note !== LABELS.direct);
     const second = await pass(retry);
     if (second) return second;
-    return this._fail(tried, lastErr);
+    return this._fail(tried, lastErr, o);
   }
 
-  _fail(tried, lastErr) {
-    const detail = tried.join(" | ");
+  _fail(tried, lastErr, opts) {
+    const detail = ((opts && opts.snapDetail) ? "snapshot:" + opts.snapDetail + " | " : "") + tried.join(" | ");
     return {
-      ok: false, msg: this._advice(detail), detail, attempts: tried,
+      ok: false, msg: this._advice(detail, opts || {}), detail, attempts: tried,
       lastError: lastErr && lastErr.message
     };
   }
 
-  /** Read the committed daily snapshot (same-origin: no CORS, no proxy, no key). */
-  async _snapshot(symbol) {
+  /** Read the committed daily snapshot (same-origin: no CORS, no proxy, no key).
+   *  Bars are trimmed to the requested range, so a 1-day import returns 1 day. */
+  async _snapshot(symbol, range) {
     const url = snapshotUrl(symbol);
+    let data;
     try {
-      const { data } = await this._fetchJSON({ url, wrap: false, timeout: 8000 });
-      const parsed = parseSnapshot(data);
-      if (!parsed.ok) return parsed;
-      parsed.source = "Yahoo Finance (site snapshot)";
-      parsed.route = "site snapshot";
-      parsed.snapshotAt = data.fetchedAt || null;
-      return parsed;
+      ({ data } = await this._fetchJSON({ url, wrap: false, timeout: 8000 }));
     } catch (e) {
-      return { ok: false, msg: "no snapshot at " + url };
+      const missing = /HTTP 404/.test(e.message || "");
+      return {
+        ok: false, missing,
+        msg: missing ? "no snapshot for " + symbol : "snapshot read failed: " + (e.message || e),
+        detail: missing ? "no snapshot for " + symbol + " (HTTP 404)" : "snapshot read failed: " + (e.message || e)
+      };
     }
+    const parsed = parseSnapshot(data);
+    if (!parsed.ok) return parsed;
+    const bars = sliceRange(parsed.bars, range);
+    return {
+      ok: true, bars, count: bars.length,
+      meta: Object.assign({}, parsed.meta, { snapshotBars: parsed.bars.length }),
+      source: "Yahoo Finance (site snapshot)", route: "site snapshot",
+      snapshotAt: data.fetchedAt || null, fullCount: parsed.bars.length,
+      range: normRange(range)
+    };
+  }
+
+  /** Symbols that have a committed daily snapshot (cached; [] when unknown). */
+  async snapshotSymbols() {
+    if (this._snapSymbols !== undefined) return this._snapSymbols;
+    try {
+      const { data } = await this._fetchJSON({ url: snapshotUrl("index"), wrap: false, timeout: 6000 });
+      const list = (data && data.symbols || []).map(s => s && s.symbol).filter(Boolean);
+      this._snapSymbols = list;
+    } catch (e) {
+      this._snapSymbols = [];
+    }
+    return this._snapSymbols;
   }
 
   /** fetchChart(symbol, range, interval) — OHLCV import at the chosen timeframe.
@@ -354,14 +416,26 @@ export class YahooFinanceAdapter {
   async fetchChart(symbol, range, interval) {
     const iv = normInterval(interval);
     const cl = clampRange(range, iv);
+    let snapState = null;   // "missing" | "broken" once the snapshot path has run
+    let snapDetail = null;
     if (iv === "1d") {
-      const snap = await this._snapshot(symbol);
+      const snap = await this._snapshot(symbol, cl.range);
       if (snap.ok) {
-        snap.interval = iv; snap.range = cl.range; snap.requestedRange = range; snap.clamped = cl.clamped;
+        snap.interval = iv; snap.requestedRange = range; snap.clamped = cl.clamped;
         return snap;
       }
+      snapState = snap.missing ? "missing" : "broken";
+      snapDetail = snap.detail || snap.msg;
     }
-    const res = await this._request(buildYahooUrl(symbol, cl.range, iv), d => parseYahooChart(d, iv));
+    /* Without a relay there is no working live route (the public proxies are dead and
+       Yahoo sends no CORS header), so fail in ~18s instead of hanging for a minute. */
+    const hasRelay = !!this.settings.get("yahoo_proxy");
+    const res = await this._request(buildYahooUrl(symbol, cl.range, iv), d => parseYahooChart(d, iv), {
+      symbol, interval: iv, intraday: iv !== "1d",
+      checkedSnapshot: snapState !== "missing", snapDetail,
+      budgetMs: hasRelay ? 45000 : 18000,
+      perRouteMs: hasRelay ? 25000 : 6000
+    });
     if (res.ok) {
       res.interval = iv;
       res.range = cl.range;

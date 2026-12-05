@@ -120,7 +120,10 @@ free public CORS proxies that used to make this work are now dead, rate-limited,
 3. **Bundled snapshot (zero setup, daily bars).** `.github/workflows/snapshot.yml` runs
    [`tools/snapshot.mjs`](tools/snapshot.mjs) server-side (no CORS) every day at 05:17 UTC and commits
    `data/<symbol>.json` + `data/index.json` back to the repo. Daily imports read that file from the app's
-   own origin first, so they need no relay, no proxy and no API key. Refresh or add symbols with
+   own origin first, so they need no relay, no proxy and no API key, and the bars are trimmed to the
+   requested history (1 day really is one day, 5 years is ~1,250 bars). The Data page lists which symbols
+   have a snapshot; a symbol without one fails in a few seconds with the exact reason instead of
+   retrying dead proxies. Refresh or add symbols with
    **Actions → Yahoo data snapshot → Run workflow** (`symbols`, `range` inputs), or locally:
    `node tools/snapshot.mjs "GC=F,XAU…" 10y`. Intraday timeframes skip the snapshot (it holds daily bars)
    and use the paths above.

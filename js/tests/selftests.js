@@ -10,7 +10,7 @@ import { computeMetrics, periodsPerYear } from "../domain/metrics.js";
 import { U } from "../core/utils.js";
 import { createStrategy } from "../domain/entities.js";
 import { parseLLMJSON } from "../services/ai-provider.js";
-import { parseYahooChart, buildYahooUrl, parseYahooQuotes, parseSnapshot, snapshotPath, YahooFinanceAdapter, FALLBACK_SYMBOLS, clampRange, rangesFor, maxRangeFor, normRange, RANGES } from "../adapters/yahoo-adapter.js";
+import { parseYahooChart, buildYahooUrl, parseYahooQuotes, parseSnapshot, snapshotPath, sliceRange, YahooFinanceAdapter, FALLBACK_SYMBOLS, clampRange, rangesFor, maxRangeFor, normRange, RANGES } from "../adapters/yahoo-adapter.js";
 import { SymbolRefreshService } from "../services/symbol-refresh.js";
 import { toTwelveSymbol, toTwelveInterval, outputSize, parseTwelveSeries, TwelveDataAdapter } from "../adapters/twelvedata-adapter.js";
 import { MarketDataAdapter } from "../adapters/market-data-adapter.js";
@@ -794,6 +794,51 @@ export function runAll(container) {
     if (!/CORS/.test(r.msg)) throw new Error("message not actionable: " + r.msg);
     if (!/snapshot/i.test(r.msg)) throw new Error("message should mention the snapshot: " + r.msg);
     if (!r.detail) throw new Error("no route detail for debugging");
+  });
+  const snapPayload = n => {
+    const bars = []; const end = Date.UTC(2026, 9, 20);
+    for (let i = n - 1; i >= 0; i--) bars.push({ d: new Date(end - i * 864e5).toISOString().slice(0, 10), o: 1000 + i, h: 1002 + i, l: 998 + i, c: 1001 + i, v: 10 });
+    return { symbol: "GC=F", fetchedAt: "2026-10-20T05:17:00Z", range: "10y", bars };
+  };
+  run("Snapshot: history is trimmed to the requested range", async () => {
+    const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, fetchFn: async url => {
+      if (String(url).indexOf("data/") >= 0) return { ok: true, status: 200, json: async () => snapPayload(400) };
+      throw new Error("blocked");
+    } });
+    const d30 = await y.fetchChart("GC=F", "30d", "1d");
+    if (!d30.ok) throw new Error(d30.msg);
+    if (d30.count !== 30) throw new Error("30d returned " + d30.count + " bars");
+    if (d30.fullCount !== 400) throw new Error("fullCount=" + d30.fullCount);
+    if (d30.bars[d30.bars.length - 1].d !== "2026-10-20") throw new Error("last bar=" + d30.bars[d30.bars.length - 1].d);
+    if (d30.range !== "30d") throw new Error("range=" + d30.range);
+    const d1 = await y.fetchChart("GC=F", "1d", "1d");
+    if (d1.count !== 1) throw new Error("1d returned " + d1.count + " bars");
+    const all = await y.fetchChart("GC=F", "max", "1d");
+    if (all.count !== 400) throw new Error("max returned " + all.count + " bars");
+    const ytd = await y.fetchChart("GC=F", "ytd", "1d");
+    if (!ytd.ok || ytd.bars[0].d.slice(0, 4) !== "2026" || ytd.count >= 400) throw new Error("ytd bars=" + ytd.count + " first=" + (ytd.bars[0] || {}).d);
+  });
+  run("Snapshot: a symbol with no snapshot says so and names the fix", async () => {
+    const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, fetchFn: async url => {
+      if (String(url).indexOf("data/") >= 0) return { ok: false, status: 404, json: async () => ({}) };
+      throw new TypeError("Failed to fetch");
+    } });
+    const r = await y.fetchChart("NQ=F", "1y", "1d");
+    if (r.ok) throw new Error("should fail");
+    if (!/no bundled snapshot/i.test(r.msg)) throw new Error("message should name the missing snapshot: " + r.msg);
+    if (!/relay|Twelve Data/i.test(r.msg)) throw new Error("message should name the fix: " + r.msg);
+    if (!/NQ=F/.test(r.msg)) throw new Error("message should name the symbol: " + r.msg);
+    if (!/no snapshot/i.test(r.detail || "")) throw new Error("detail should record the 404: " + r.detail);
+  });
+  run("Adapter: an aborted route reads as a timeout, not a raw abort", async () => {
+    const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, timeoutMs: 2000, fetchFn: async url => {
+      if (String(url).indexOf("data/") >= 0) return { ok: false, status: 404, json: async () => ({}) };
+      const e = new Error("signal is aborted without reason"); e.name = "AbortError"; throw e;
+    } });
+    const r = await y.fetchChart("NQ=F", "1y", "1d");
+    if (r.ok) throw new Error("should fail");
+    if (!/timed out after 2s/.test(r.detail || "")) throw new Error("detail=" + r.detail);
+    if (/without reason/.test(r.detail || "")) throw new Error("raw abort leaked: " + r.detail);
   });
   run("Rate limiting: lock after 5 fails", () => {
     for (let i = 0; i < 5; i++) container.auth.login("viewer", "wrongpass1");

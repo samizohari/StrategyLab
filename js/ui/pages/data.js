@@ -29,7 +29,8 @@ startPage("data", {
       '<button class="btn" id="yh-preview" title="Fetch and inspect before saving">▦ Preview</button>' +
       '<button class="btn" id="yh-refresh" title="Re-fetch the same symbol, timeframe and history">↻ Refresh</button></div></div></div>' +
       '<div id="yh-status" class="err-msg">' + (yhLast ? '<span style="color:var(--ink-3)">Last Yahoo import: ' + U.esc(yhLast) + "</span>" : "") + "</div>" +
-      '<p class="muted small" style="margin:2px 0 0">Yahoo blocks direct browser calls (CORS), so the app automatically retries via public CORS proxies (allorigins → corsproxy.io). Intraday timeframes are capped by Yahoo: 1m ≈ 7 days, 5–30m ≈ 60 days, 1h ≈ 2 years.</p></div>';
+      '<p class="muted small" style="margin:2px 0 0">Daily imports read the site\'s own Yahoo snapshot first — no proxy, no key, any history length. <span id="yh-snap"></span>' +
+      'Other symbols and every intraday timeframe need a relay: Yahoo sends no CORS header, and the free public proxies are unreliable (Settings → Market data source → relay URL or Twelve Data key). Intraday caps: 1m ≈ 7 days, 5–30m ≈ 60 days, 1h ≈ 2 years.</p></div>';
     html += '<div id="yh-preview-card"></div>';
     html += '<div class="grid grid-2">';
     html += '<div class="card"><h3>Import <span class="sub">CSV or JSON — Date,Open,High,Low,Close,Volume</span></h3>' +
@@ -255,6 +256,16 @@ startPage("data", {
       limHint.textContent = cap ? "Yahoo caps " + intervalLabel(iv) + " at ~" + cap + " days." : "";
     }
     fillRanges(yhRange);
+
+    /* Tell the user which symbols import offline, so a proxy failure is never a mystery. */
+    (async () => {
+      try {
+        const yh = container.marketData && container.marketData.yahoo;
+        const list = yh && yh.snapshotSymbols ? await yh.snapshotSymbols() : [];
+        const el = document.getElementById("yh-snap");
+        if (el && list.length) el.innerHTML = "Offline snapshot: <b>" + list.map(U.esc).join(", ") + "</b>. ";
+      } catch (e) { /* informational only */ }
+    })();
 
     async function fetchBars() {
       const symbol = document.getElementById("yh-sym").value.trim() || "GC=F";
