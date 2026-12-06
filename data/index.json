@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-05T14:17:08.931Z",
+  "generatedAt": "2026-12-06T14:21:26.943Z",
   "range": "10y",
   "symbols": [
     {
       "symbol": "GC=F",
       "file": "GC_F.json",
-      "count": 3019,
-      "first": "2014-12-03",
+      "count": 3018,
+      "first": "2014-12-04",
       "last": "2026-12-04"
     },
     {
       "symbol": "MGC=F",
       "file": "MGC_F.json",
-      "count": 3020,
-      "first": "2014-12-03",
+      "count": 3019,
+      "first": "2014-12-04",
       "last": "2026-12-04"
     },
     {
@@ -26,30 +26,30 @@
     {
       "symbol": "SI=F",
       "file": "SI_F.json",
-      "count": 3018,
-      "first": "2014-12-03",
+      "count": 3017,
+      "first": "2014-12-04",
       "last": "2026-12-04"
     },
     {
       "symbol": "CL=F",
       "file": "CL_F.json",
-      "count": 3019,
-      "first": "2014-12-03",
+      "count": 3018,
+      "first": "2014-12-04",
       "last": "2026-12-04"
     },
     {
       "symbol": "ES=F",
       "file": "ES_F.json",
-      "count": 3020,
-      "first": "2014-12-03",
+      "count": 3019,
+      "first": "2014-12-04",
       "last": "2026-12-04"
     },
     {
       "symbol": "BTC-USD",
       "file": "BTC-USD.json",
       "count": 3650,
-      "first": "2016-12-08",
-      "last": "2026-12-05"
+      "first": "2016-12-09",
+      "last": "2026-12-06"
     },
     {
       "symbol": "EURUSD=X",
