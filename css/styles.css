@@ -5,8 +5,8 @@
   --r-sm:8px; --r-md:12px; --r-lg:16px;
   --t-fast:.15s ease; --t-med:.25s ease;
   --gold:#d4a017; --gold-2:#f0c040;
-  /* chart heights: base 380 / 520, now shown at x3 (was x2 before this change) */
-  --chart-h:1140px; --chart-h-tall:1560px;
+  /* chart heights: base 380 / 520, now half of the previous 1140 / 1560 */
+  --chart-h:570px; --chart-h-tall:780px;
   --grad:linear-gradient(135deg,#f0c040,#d4a017 55%,#9a7a10);
 }
 html[data-theme="light"]{
