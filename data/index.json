@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-13T19:53:01.257Z",
-  "range": "10y",
+  "generatedAt": "2026-12-13T20:25:11.779Z",
+  "range": "1y",
   "symbols": [
     {
       "symbol": "BTC-USD",
@@ -46,9 +46,9 @@
       "symbol": "GC=F",
       "file": "GC_F_60m.json",
       "interval": "60m",
-      "count": 6904,
-      "first": "2025-09-30 04:00",
-      "last": "2026-12-11 21:00"
+      "count": 6789,
+      "first": "2025-10-01 04:00",
+      "last": "2026-12-11 21:59"
     },
     {
       "symbol": "GLD",
