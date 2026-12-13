@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-12T20:40:57.038Z",
+  "generatedAt": "2026-12-13T04:14:43.979Z",
   "range": "10y",
   "symbols": [
     {
@@ -47,9 +47,9 @@
     {
       "symbol": "BTC-USD",
       "file": "BTC-USD.json",
-      "count": 3650,
-      "first": "2016-12-15",
-      "last": "2026-12-12"
+      "count": 3649,
+      "first": "2016-12-16",
+      "last": "2026-12-13"
     },
     {
       "symbol": "EURUSD=X",
