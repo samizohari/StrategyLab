@@ -6,16 +6,21 @@ name: Yahoo data snapshot
 
 on:
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "17 5 * * *"    # daily bars
+    - cron: "47 5 * * *"    # 60m bars for gold (separate run, same job)
   workflow_dispatch:
     inputs:
       symbols:
         description: "Comma-separated Yahoo symbols (blank = default set)"
         required: false
       range:
-        description: "History window (1y, 2y, 5y, 10y, max)"
+        description: "History window (1d, 5d, 1mo, 1y, 2y, 5y, 10y, max)"
         required: false
         default: "10y"
+      interval:
+        description: "Bar size: 1d, 60m, 30m, 15m, 5m, 1m (intraday windows are capped by Yahoo)"
+        required: false
+        default: "1d"
   push:
     paths:
       - "tools/snapshot.mjs"
@@ -40,10 +45,26 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Resolve interval
+        id: iv
+        run: |
+          IV="1d"; RG="10y"; SYMS=""
+          case "${{ github.event.schedule }}" in
+            "47 5 * * *") IV="60m"; RG="1y"; SYMS="GC=F" ;;
+          esac
+          if [ -n "${{ inputs.interval }}" ]; then IV="${{ inputs.interval }}"; fi
+          if [ -n "${{ inputs.range }}" ]; then RG="${{ inputs.range }}"; fi
+          if [ -n "${{ inputs.symbols }}" ]; then SYMS="${{ inputs.symbols }}"; fi
+          echo "interval=$IV" >> "$GITHUB_OUTPUT"
+          echo "range=$RG" >> "$GITHUB_OUTPUT"
+          echo "symbols=$SYMS" >> "$GITHUB_OUTPUT"
+          echo "resolved: interval=$IV range=$RG symbols=${SYMS:-default set}"
+
       - name: Fetch Yahoo bars
         env:
-          SYMBOLS: ${{ inputs.symbols }}
-          RANGE: ${{ inputs.range }}
+          SYMBOLS: ${{ steps.iv.outputs.symbols }}
+          RANGE: ${{ steps.iv.outputs.range }}
+          INTERVAL: ${{ steps.iv.outputs.interval }}
         run: node tools/snapshot.mjs
 
       - name: Commit snapshot
@@ -54,6 +75,6 @@ jobs:
           if git diff --staged --quiet; then
             echo "No data changes."
           else
-            git commit -m "data: Yahoo snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
+            git commit -m "data: Yahoo snapshot ${{ steps.iv.outputs.interval }} $(date -u +%Y-%m-%dT%H:%MZ)"
             git push
           fi

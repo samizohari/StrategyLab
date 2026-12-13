@@ -170,13 +170,15 @@ export function parseYahooQuotes(data) {
 }
 
 /** data/<symbol>.json — repo-relative snapshot path (also used by tools/snapshot.mjs). */
-export function snapshotPath(symbol) {
-  return "data/" + String(symbol || "GC=F").trim().replace(/[^A-Za-z0-9._-]/g, "_") + ".json";
+export function snapshotPath(symbol, interval) {
+  const base = String(symbol || "GC=F").trim().replace(/[^A-Za-z0-9._-]/g, "_");
+  const iv = String(interval || "1d");
+  return "data/" + base + (iv === "1d" ? "" : "_" + iv) + ".json";
 }
 
 /** Site-root URL for the snapshot, so it resolves from /pages/*.html too. */
-export function snapshotUrl(symbol) {
-  const p = snapshotPath(symbol);
+export function snapshotUrl(symbol, interval) {
+  const p = snapshotPath(symbol, interval);
   try {
     const dir = location.pathname.replace(/[^/]*$/, "");        // .../pages/
     return (/\/pages\/$/.test(dir) ? dir.replace(/pages\/$/, "") : dir) + p;
@@ -288,8 +290,9 @@ export class YahooFinanceAdapter {
     if (/HTTP 429/.test(detail)) {
       return where + "Yahoo rate-limited this network (HTTP 429). Wait a few minutes, or switch the provider to Twelve Data in Settings → Market data source.";
     }
-    if (ctx && ctx.intraday && !ctx.hasSnapshot) {
-      return where + "intraday bars have no bundled snapshot, and Yahoo blocks browser calls (no CORS header). Add your own relay URL or a Twelve Data key in Settings → Market data source to load intraday data.";
+    if (ctx && ctx.intraday) {
+      const iv = ctx.interval || "intraday";
+      return where + "no bundled " + iv + " snapshot for this symbol, and Yahoo blocks browser calls (no CORS header). Add a relay URL or a Twelve Data key in Settings → Market data source, or publish one with Actions → \"Yahoo data snapshot\" (interval: " + iv + ").";
     }
     if (ctx && ctx.checkedSnapshot === false) {
       return where + "this symbol has no bundled snapshot, and every live route failed (Yahoo sends no CORS header; the free proxies are down). Options: pick a symbol that has a snapshot, add a relay URL or Twelve Data key in Settings → Market data source, or import a CSV.";
@@ -372,24 +375,25 @@ export class YahooFinanceAdapter {
 
   /** Read the committed daily snapshot (same-origin: no CORS, no proxy, no key).
    *  Bars are trimmed to the requested range, so a 1-day import returns 1 day. */
-  async _snapshot(symbol, range) {
-    const url = snapshotUrl(symbol);
+  async _snapshot(symbol, range, interval) {
+    const iv = String(interval || "1d");
+    const url = snapshotUrl(symbol, iv);
     let data;
     try {
       ({ data } = await this._fetchJSON({ url, wrap: false, timeout: 8000 }));
     } catch (e) {
       const missing = /HTTP 404/.test(e.message || "");
       return {
-        ok: false, missing,
-        msg: missing ? "no snapshot for " + symbol : "snapshot read failed: " + (e.message || e),
-        detail: missing ? "no snapshot for " + symbol + " (HTTP 404)" : "snapshot read failed: " + (e.message || e)
+        ok: false, missing, interval: iv,
+        msg: missing ? "no " + (iv === "1d" ? "daily" : iv) + " snapshot for " + symbol : "snapshot read failed: " + (e.message || e),
+        detail: missing ? "no snapshot for " + symbol + " " + iv + " (HTTP 404)" : "snapshot read failed: " + (e.message || e)
       };
     }
     const parsed = parseSnapshot(data);
     if (!parsed.ok) return parsed;
     const bars = sliceRange(parsed.bars, range);
     return {
-      ok: true, bars, count: bars.length,
+      ok: true, bars, count: bars.length, interval: iv,
       meta: Object.assign({}, parsed.meta, { snapshotBars: parsed.bars.length }),
       source: "Yahoo Finance (site snapshot)", route: "site snapshot",
       snapshotAt: data.fetchedAt || null, fullCount: parsed.bars.length,
@@ -402,8 +406,8 @@ export class YahooFinanceAdapter {
     if (this._snapSymbols !== undefined) return this._snapSymbols;
     try {
       const { data } = await this._fetchJSON({ url: snapshotUrl("index"), wrap: false, timeout: 6000 });
-      const list = (data && data.symbols || []).map(s => s && s.symbol).filter(Boolean);
-      this._snapSymbols = list;
+      const rows = (data && data.symbols || []).filter(s => s && s.symbol);
+      this._snapSymbols = rows.map(s => ({ symbol: s.symbol, interval: s.interval || "1d", count: s.count || 0 }));
     } catch (e) {
       this._snapSymbols = [];
     }
@@ -418,15 +422,15 @@ export class YahooFinanceAdapter {
     const cl = clampRange(range, iv);
     let snapState = null;   // "missing" | "broken" once the snapshot path has run
     let snapDetail = null;
-    if (iv === "1d") {
-      const snap = await this._snapshot(symbol, cl.range);
-      if (snap.ok) {
-        snap.interval = iv; snap.requestedRange = range; snap.clamped = cl.clamped;
-        return snap;
-      }
-      snapState = snap.missing ? "missing" : "broken";
-      snapDetail = snap.detail || snap.msg;
+    /* Every interval gets the same-origin snapshot first: daily files are
+       data/<SYM>.json, intraday ones data/<SYM>_<interval>.json. */
+    const snap = await this._snapshot(symbol, cl.range, iv);
+    if (snap.ok) {
+      snap.requestedRange = range; snap.clamped = cl.clamped;
+      return snap;
     }
+    snapState = snap.missing ? "missing" : "broken";
+    snapDetail = snap.detail || snap.msg;
     /* Without a relay there is no working live route (the public proxies are dead and
        Yahoo sends no CORS header), so fail in ~18s instead of hanging for a minute. */
     const hasRelay = !!this.settings.get("yahoo_proxy");

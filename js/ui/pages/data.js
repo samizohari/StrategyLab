@@ -262,8 +262,16 @@ startPage("data", {
       try {
         const yh = container.marketData && container.marketData.yahoo;
         const list = yh && yh.snapshotSymbols ? await yh.snapshotSymbols() : [];
+        const bySym = {};
+        list.forEach(x => {
+          const sym = x && x.symbol ? x.symbol : String(x);
+          const iv = (x && x.interval) || "1d";
+          (bySym[sym] = bySym[sym] || []).push(iv);
+        });
         const el = document.getElementById("yh-snap");
-        if (el && list.length) el.innerHTML = "Offline snapshot: <b>" + list.map(U.esc).join(", ") + "</b>. ";
+        if (el && list.length) {
+          el.innerHTML = "Offline snapshot: <b>" + Object.keys(bySym).map(k => U.esc(k) + " (" + bySym[k].join(", ") + ")").join(", ") + "</b>. ";
+        }
       } catch (e) { /* informational only */ }
     })();
 

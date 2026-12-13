@@ -125,8 +125,11 @@ free public CORS proxies that used to make this work are now dead, rate-limited,
    have a snapshot; a symbol without one fails in a few seconds with the exact reason instead of
    retrying dead proxies. Refresh or add symbols with
    **Actions → Yahoo data snapshot → Run workflow** (`symbols`, `range` inputs), or locally:
-   `node tools/snapshot.mjs "GC=F,XAU…" 10y`. Intraday timeframes skip the snapshot (it holds daily bars)
-   and use the paths above.
+   `node tools/snapshot.mjs "GC=F,XAU…" 10y`.
+   Intraday bars use the same mechanism: `node tools/snapshot.mjs "GC=F" 1y 60m` writes
+   `data/GC_F_60m.json`, and the app reads `data/<symbol>_<interval>.json` before any live route.
+   The workflow publishes 60m bars for GC=F daily at 05:47 UTC (a second schedule entry) and takes an
+   `interval` input for anything else. Published today: daily for the eight core symbols, 60m for GC=F.
 
 **Settings → Market data source → Test download** runs a real one-month request for the active symbol and
 reports which provider answered (or the exact route failures). If Yahoo fails while a Twelve Data key is

@@ -774,10 +774,11 @@ export function runAll(container) {
     if (!/snapshot/.test(r.source)) throw new Error("source=" + r.source);
     if (!r.snapshotAt) throw new Error("snapshot time missing");
   });
-  run("Snapshot: intraday still goes live (no daily file)", async () => {
+  run("Snapshot: intraday checks its own file, then goes live", async () => {
     const calls = [];
     const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, fetchFn: async (url) => {
-      calls.push(url);
+      calls.push(String(url));
+      if (String(url).indexOf("data/") >= 0) return { ok: false, status: 404, json: async () => ({}) };
       if (String(url).indexOf("/v8/finance/chart/") >= 0 && String(url).indexOf("interval=15m") >= 0) {
         return { ok: true, status: 200, json: async () => ({ chart: { result: [{ meta: {}, timestamp: [1700000000], indicators: { quote: [{ open: [1], high: [2], low: [0.5], close: [1.5], volume: [3] }] } }] } }) };
       }
@@ -785,7 +786,8 @@ export function runAll(container) {
     } });
     const r = await y.fetchChart("GC=F", "30d", "15m");
     if (!r.ok) throw new Error(r.msg);
-    if (calls.some(c => String(c).indexOf("data/") >= 0)) throw new Error("intraday must not read the daily snapshot");
+    if (!/_15m\.json/.test(calls[0] || "")) throw new Error("first call was " + calls[0] + " (expected the 15m snapshot)");
+    if (calls.some(c => /GC_F\.json$/.test(c))) throw new Error("intraday must not read the daily snapshot");
   });
   run("Snapshot: failure names CORS, the snapshot and the fallbacks", async () => {
     const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, fetchFn: async () => { throw new TypeError("Failed to fetch"); } });
@@ -829,6 +831,42 @@ export function runAll(container) {
     if (!/relay|Twelve Data/i.test(r.msg)) throw new Error("message should name the fix: " + r.msg);
     if (!/NQ=F/.test(r.msg)) throw new Error("message should name the symbol: " + r.msg);
     if (!/no snapshot/i.test(r.detail || "")) throw new Error("detail should record the 404: " + r.detail);
+  });
+  run("Snapshot: intraday files are per interval and honour the window", async () => {
+    if (snapshotPath("GC=F", "60m") !== "data/GC_F_60m.json") throw new Error("path=" + snapshotPath("GC=F", "60m"));
+    if (snapshotPath("GC=F", "1d") !== "data/GC_F.json") throw new Error("daily path=" + snapshotPath("GC=F", "1d"));
+    const mkHourly = n => {
+      const bars = []; const end = Date.UTC(2026, 9, 20, 21);
+      for (let i = n - 1; i >= 0; i--) {
+        const t = new Date(end - i * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+        bars.push({ d: t, o: 4000 + i, h: 4002 + i, l: 3998 + i, c: 4001 + i, v: 5 });
+      }
+      return { symbol: "GC=F", interval: "60m", fetchedAt: "2026-10-20T21:30:00Z", bars };
+    };
+    const seen = [];
+    const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, fetchFn: async url => {
+      seen.push(String(url));
+      if (String(url).indexOf("GC_F_60m.json") >= 0) return { ok: true, status: 200, json: async () => mkHourly(24 * 30) };
+      return { ok: false, status: 404, json: async () => ({}) };
+    } });
+    const r = await y.fetchChart("GC=F", "5d", "60m");
+    if (!r.ok) throw new Error(r.msg);
+    if (r.interval !== "60m") throw new Error("interval=" + r.interval);
+    if (!/GC_F_60m\.json/.test(seen[0] || "")) throw new Error("first request was " + seen[0]);
+    /* "5d" is a 7-calendar-day window, so ~168 hourly bars */
+    if (r.count < 160 || r.count > 172) throw new Error("5d of hourly bars = " + r.count + " (expected ~168)");
+    if (r.bars[0].d.length < 16) throw new Error("intraday label lost its time: " + r.bars[0].d);
+  });
+  run("Snapshot: a missing intraday snapshot names the interval and the fix", async () => {
+    const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, fetchFn: async url => {
+      if (String(url).indexOf("data/") >= 0) return { ok: false, status: 404, json: async () => ({}) };
+      throw new TypeError("Failed to fetch");
+    } });
+    const r = await y.fetchChart("GC=F", "5d", "15m");
+    if (r.ok) throw new Error("should fail");
+    if (!/no bundled 15m snapshot/i.test(r.msg)) throw new Error("msg=" + r.msg);
+    if (!/relay|Twelve Data/i.test(r.msg)) throw new Error("msg should name the fix: " + r.msg);
+    if (!/Yahoo data snapshot/i.test(r.msg)) throw new Error("msg should name the workflow: " + r.msg);
   });
   run("Adapter: an aborted route reads as a timeout, not a raw abort", async () => {
     const y = new YahooFinanceAdapter({ settings: { get: () => null, set() {} }, timeoutMs: 2000, fetchFn: async url => {
