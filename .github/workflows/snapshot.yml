@@ -1,5 +1,9 @@
 name: Yahoo data snapshot
 
+concurrency:
+  group: yahoo-snapshot
+  cancel-in-progress: false
+
 # Yahoo's chart API sends no CORS headers, so a static page can never call it directly.
 # This job fetches the data server-side and commits it to data/, which the app reads
 # from its own origin (no proxy, no CORS). Runs daily; also on demand.
@@ -76,5 +80,10 @@ jobs:
             echo "No data changes."
           else
             git commit -m "data: Yahoo snapshot ${{ steps.iv.outputs.interval }} $(date -u +%Y-%m-%dT%H:%MZ)"
-            git push
+            # another push may have landed while we fetched: rebase and retry
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main || true
+              if git push; then break; fi
+              sleep 5
+            done
           fi
